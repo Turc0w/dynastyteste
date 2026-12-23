@@ -1,6 +1,7 @@
-﻿/* net.js — Multiplayer online (sala + sincronização de jogadores) */
+﻿/* net.js - Multiplayer online (sala + sincronizacao de jogadores) */
 import * as THREE from 'three';
 import { state } from './config.js';
+import { attachRemoteCharacterModel, updateRemoteCharacterModel, MODEL_ROT_Y } from './player-model.js';
 
 const NET = {
   enabled: false,
@@ -10,10 +11,13 @@ const NET = {
   serverUrl: '',
   status: 'offline',
   playersCount: 1,
-  remotes: new Map(), // id -> {group, body, name, target, lastSeen}
+  remotes: new Map(), // id -> remote
   es: null,
   sendTimer: null,
   lastSent: 0,
+  sseConnected: false,
+  postFails: 0,
+  lastStatus: '',
 };
 
 const SERVER_KEY = 'dynasty_net_server_v1';
@@ -21,7 +25,7 @@ const SERVER_KEY = 'dynasty_net_server_v1';
 function normalizeServerUrl(url) {
   let v = String(url || '').trim();
   if (!v) return window.location.origin;
-  // permite digitar só host:porta
+  // permite digitar so host:porta
   if (!/^https?:\/\//i.test(v)) v = 'http://' + v;
   v = v.replace(/\/+$/, '');
   return v;
@@ -47,6 +51,14 @@ function apiUrl(path) {
 }
 
 function setStatus(text) {
+  if (text === NET.lastStatus) {
+    // ainda atualiza contadores no HUD
+    state.netStatus = NET.status;
+    state.netRoom = NET.room;
+    state.netPlayers = NET.playersCount;
+    return;
+  }
+  NET.lastStatus = text;
   NET.status = text;
   state.netStatus = text;
   state.netRoom = NET.room;
@@ -54,7 +66,7 @@ function setStatus(text) {
   const el = document.getElementById('hudNet');
   if (el) el.textContent = text;
   const el2 = document.getElementById('hudRoom');
-  if (el2) el2.textContent = NET.room || '—';
+  if (el2) el2.textContent = NET.room || '-';
 }
 
 function makeNameSprite(name) {
@@ -101,20 +113,45 @@ function ensureRemote(id, info) {
   group.add(nameSprite);
   group.position.set(info.x || 0, info.y || 0, info.z || 0);
   state.scene.add(group);
-  r = { group, body, nameSprite, target: new THREE.Vector3(info.x || 0, info.y || 0, info.z || 0), yaw: info.yaw || 0, lastSeen: performance.now(), name: info.name || '' };
+  r = {
+    group,
+    body,
+    ring,
+    nameSprite,
+    target: new THREE.Vector3(info.x || 0, info.y || 0, info.z || 0),
+    lastPos: new THREE.Vector3(info.x || 0, info.y || 0, info.z || 0),
+    yaw: typeof info.yaw === 'number' ? info.yaw : (Number(info.yaw) || 0),
+    heading: typeof info.yaw === 'number' ? info.yaw : (Number(info.yaw) || 0),
+    lastSeen: performance.now(),
+    name: info.name || '',
+    model: null,
+    pivot: null,
+    modelCtrl: null,
+    modelLoading: false,
+    _moving: false,
+    _running: false,
+    _removed: false,
+  };
   NET.remotes.set(id, r);
+  // Carrega o modelo 3D em segundo plano (mantem placeholder ate carregar)
+  attachRemoteCharacterModel(r).catch(() => {});
   return r;
 }
 
 function removeRemote(id) {
   const r = NET.remotes.get(id);
   if (!r) return;
+  r._removed = true;
   state.scene.remove(r.group);
   r.group.traverse(obj => {
     if (obj.geometry) obj.geometry.dispose();
     if (obj.material) {
-      if (obj.material.map) obj.material.map.dispose();
-      obj.material.dispose();
+      if (Array.isArray(obj.material)) {
+        obj.material.forEach(m => { if (m.map) m.map.dispose(); m.dispose(); });
+      } else {
+        if (obj.material.map) obj.material.map.dispose();
+        obj.material.dispose();
+      }
     }
   });
   NET.remotes.delete(id);
@@ -135,7 +172,8 @@ function updateRemote(id, info) {
     r.nameSprite = makeNameSprite(newName);
     r.group.add(r.nameSprite);
   }
-  if (info.color && r.body.material.color) {
+  // Placeholder usa cor; quando modelo 3D carregar, a capsula fica oculta.
+  if (info.color && r.body?.material?.color) {
     r.body.material.color.set(info.color);
   }
 }
@@ -143,17 +181,42 @@ function updateRemote(id, info) {
 function pruneRemotes() {
   const now = performance.now();
   for (const [id, r] of NET.remotes.entries()) {
-    if (now - r.lastSeen > 6000) removeRemote(id);
+    // tolerancia maior para evitar "piscar" em oscilacoes de rede
+    if (now - r.lastSeen > 12000) removeRemote(id);
   }
 }
 
 export function updateNet(dt) {
   if (!NET.enabled) return;
-  // interpolação suave dos remotos
+  // interpolacao suave dos remotos + animacao do modelo
   for (const r of NET.remotes.values()) {
+    const prevX = r.group.position.x;
+    const prevZ = r.group.position.z;
     r.group.position.lerp(r.target, Math.min(1, dt * 10));
-    // yaw do personagem remoto (modelo simples)
-    r.group.rotation.y = r.yaw || 0;
+
+    const dx = r.group.position.x - prevX;
+    const dz = r.group.position.z - prevZ;
+    const moveAmount = Math.hypot(dx, dz);
+    const moving = moveAmount > 0.0005;
+
+    if (moving) {
+      const targetHeading = Math.atan2(dx, dz);
+      let a = targetHeading - r.heading;
+      a = Math.atan2(Math.sin(a), Math.cos(a));
+      r.heading += a * Math.min(1, dt * 10);
+    }
+
+    if (r.pivot) {
+      // Modelo 3D: gira o pivot (igual ao jogador local)
+      r.pivot.rotation.y = r.heading + (MODEL_ROT_Y || 0);
+      r.group.rotation.y = 0;
+    } else {
+      // Placeholder: usa yaw recebido da rede
+      r.group.rotation.y = r.yaw || 0;
+    }
+
+    updateRemoteCharacterModel(r, dt, moveAmount);
+    r.lastPos.copy(r.group.position);
   }
   pruneRemotes();
 }
@@ -172,7 +235,7 @@ async function api(path, body) {
 async function sendState() {
   if (!NET.enabled || !NET.token || !NET.room) return;
   const now = performance.now();
-  if (now - NET.lastSent < 90) return;
+  if (now - NET.lastSent < 120) return;
   NET.lastSent = now;
   const payload = {
     room: NET.room,
@@ -185,27 +248,42 @@ async function sendState() {
     color: state.character?.color || '#4aa3ff',
   };
   try {
-    await fetch(apiUrl('/api/room/update'), {
+    const res = await fetch(apiUrl('/api/room/update'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
       keepalive: true,
     });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    NET.postFails = 0;
+    // Nao muda status aqui para evitar oscilacao; SSE/status principal cuida disso.
   } catch {
-    setStatus('online: reconectando...');
+    NET.postFails++;
+    // So mostra reconectando se falhar varias vezes seguidas (evita piscar)
+    if (NET.postFails >= 3 && NET.sseConnected) {
+      setStatus(`online: instavel (${NET.playersCount} na sala ${NET.room})`);
+    } else if (NET.postFails >= 5 && !NET.sseConnected) {
+      setStatus('online: reconectando...');
+    }
   }
 }
 
 function connectStream() {
   if (NET.es) { try { NET.es.close(); } catch {} NET.es = null; }
+  NET.sseConnected = false;
   const url = apiUrl(`/api/room/state?room=${encodeURIComponent(NET.room)}&token=${encodeURIComponent(NET.token)}`);
   const es = new EventSource(url);
   NET.es = es;
-  es.onopen = () => setStatus(`online: conectado (${NET.room})`);
+  es.onopen = () => {
+    NET.sseConnected = true;
+    NET.postFails = 0;
+    setStatus(`online: conectado (${NET.room})`);
+  };
   es.onmessage = (ev) => {
     try {
       const msg = JSON.parse(ev.data);
       if (!msg || !msg.players) return;
+      NET.sseConnected = true;
       const ids = new Set();
       for (const p of msg.players) {
         ids.add(p.id);
@@ -220,8 +298,11 @@ function connectStream() {
     } catch {}
   };
   es.onerror = () => {
-    setStatus('online: reconectando...');
-    // EventSource tenta reconectar sozinho; mantemos status.
+    // EventSource tenta reconectar sozinho; evitar trocar status a cada erro rapido.
+    if (NET.sseConnected) {
+      NET.sseConnected = false;
+      setStatus('online: reconectando...');
+    }
   };
 }
 
@@ -232,6 +313,7 @@ export async function createCoopRoom({ name, color, seed, serverUrl }) {
   NET.room = data.room;
   NET.playerId = data.playerId;
   NET.token = data.token;
+  NET.postFails = 0;
   state.netEnabled = true;
   state.netRoom = NET.room;
   state.netPlayerId = NET.playerId;
@@ -248,10 +330,11 @@ export async function joinCoopRoom({ room, name, color, serverUrl }) {
   NET.room = data.room;
   NET.playerId = data.playerId;
   NET.token = data.token;
+  NET.postFails = 0;
   state.netEnabled = true;
   state.netRoom = NET.room;
   state.netPlayerId = NET.playerId;
-  setStatus(`online: conectado à sala ${NET.room}`);
+  setStatus(`online: conectado a sala ${NET.room}`);
   connectStream();
   startSending();
   return data;
@@ -259,7 +342,9 @@ export async function joinCoopRoom({ room, name, color, serverUrl }) {
 
 function startSending() {
   if (NET.sendTimer) clearInterval(NET.sendTimer);
-  NET.sendTimer = setInterval(sendState, 120);
+  NET.sendTimer = setInterval(sendState, 150);
+  // envia uma vez imediatamente para registrar presenca rapido
+  sendState().catch(() => {});
   window.addEventListener('beforeunload', () => {
     try {
       const payload = JSON.stringify({ room: NET.room, token: NET.token });
