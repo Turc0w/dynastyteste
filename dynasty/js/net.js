@@ -22,6 +22,10 @@ const NET = {
   lastStatus: '',
   lastSseMsgAt: 0,
   lastSseOpenAt: 0,
+  watchdogTimer: null,
+  _visBound: false,
+  lastPostOkAt: 0,
+  _polling: false,
 };
 
 const SERVER_KEY = 'dynasty_net_server_v1';
@@ -198,7 +202,7 @@ export function updateNet(dt) {
   for (const r of NET.remotes.values()) {
     const prevX = r.group.position.x;
     const prevZ = r.group.position.z;
-    r.group.position.lerp(r.target, Math.min(1, dt * 10));
+    r.group.position.lerp(r.target, Math.min(1, dt * 16));
 
     const dx = r.group.position.x - prevX;
     const dz = r.group.position.z - prevZ;
@@ -241,7 +245,7 @@ async function api(path, body) {
 async function sendState() {
   if (!NET.enabled || !NET.token || !NET.room) return;
   const now = performance.now();
-  if (now - NET.lastSent < 120) return;
+  if (now - NET.lastSent < 90) return;
   NET.lastSent = now;
   const payload = {
     room: NET.room,
@@ -279,9 +283,13 @@ async function sendState() {
       throw new Error(msg);
     }
     NET.postFails = 0;
-    // Se o servidor respondeu ok mas SSE esta oscilando, nao marca como erro.
-    // Também aproveita a resposta para confirmar que a sala existe.
-  } catch (e) {
+    NET.lastPostOkAt = performance.now();
+    // Se o POST respondeu ok mas o snapshot/poll atrasou (aba em segundo plano/rede),
+    // evita manter status preso em "reconectando".
+    const sinceSnap = performance.now() - (NET.lastSseMsgAt || 0);
+    if (sinceSnap > 7000 && NET.pollFails < 3) {
+      setStatus(`online: conectado (${NET.room})`);
+    }  } catch (e) {
     NET.postFails++;
     if (NET.postFails === 3 || NET.postFails === 10) console.warn('[net] falha ao enviar estado:', e?.message || e);
     const sinceSseMsg = performance.now() - (NET.lastSseMsgAt || 0);
@@ -314,6 +322,8 @@ function handleRoomSnapshot(msg) {
 
 async function pollStateOnce() {
   if (!NET.enabled || !NET.room || !NET.token) return;
+  if (NET._polling) return;
+  NET._polling = true;
   try {
     const url = apiUrl(`/api/room/state?room=${encodeURIComponent(NET.room)}&token=${encodeURIComponent(NET.token)}&mode=poll`);
     const res = await fetch(url, { method: 'GET', cache: 'no-store' });
@@ -336,16 +346,28 @@ async function pollStateOnce() {
     if (NET.pollFails === 3 || NET.pollFails === 10) console.warn('[net] poll falhou:', e?.message || e);
     NET.sseConnected = false;
     if (NET.pollFails >= 3) setStatus('online: reconectando...');
+  } finally {
+    NET._polling = false;
   }
+}
+
+function schedulePoll(delay = 200) {
+  if (NET.pollTimer) { clearTimeout(NET.pollTimer); NET.pollTimer = null; }
+  if (!NET.enabled) return;
+  NET.pollTimer = setTimeout(async () => {
+    await pollStateOnce();
+    // loop resiliente (nao depende de setInterval ser "vivo")
+    const hidden = typeof document !== 'undefined' && document.visibilityState === 'hidden';
+    schedulePoll(hidden ? 2000 : 200);
+  }, delay);
 }
 
 function connectStream() {
   // Polling e mais compativel que SSE em hosts/proxies e evita "instavel" falso.
-  if (NET.pollTimer) { clearInterval(NET.pollTimer); NET.pollTimer = null; }
+  if (NET.pollTimer) { clearTimeout(NET.pollTimer); NET.pollTimer = null; }
   if (NET.es) { try { NET.es.close(); } catch {} NET.es = null; }
   NET.sseConnected = false;
-  pollStateOnce();
-  NET.pollTimer = setInterval(pollStateOnce, 1000);
+  pollStateOnce().finally(() => schedulePoll(200));
 }
 
 export async function createCoopRoom({ name, color, seed, serverUrl }) {
@@ -384,7 +406,7 @@ export async function joinCoopRoom({ room, name, color, serverUrl }) {
 
 function startSending() {
   if (NET.sendTimer) clearInterval(NET.sendTimer);
-  NET.sendTimer = setInterval(sendState, 150);
+  NET.sendTimer = setInterval(sendState, 100);
   // envia uma vez imediatamente para registrar presenca rapido
   sendState().catch(() => {});
   window.addEventListener('beforeunload', () => {
@@ -393,6 +415,35 @@ function startSending() {
       if (navigator.sendBeacon) navigator.sendBeacon(apiUrl('/api/room/leave'), new Blob([payload], { type: 'application/json' }));
     } catch {}
   });
+
+  // Se a aba ficar em segundo plano por muito tempo, alguns navegadores desaceleram timers.
+  // Ao voltar, força um sync imediato.
+  if (!NET._visBound) {
+    NET._visBound = true;
+    const resume = () => {
+      if (!NET.enabled) return;
+      sendState().catch(() => {});
+      pollStateOnce().catch(() => {});
+      // reinicia loop de polling caso o timer tenha sido throttled/perdido
+      schedulePoll(0);
+    };
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') resume();
+    });
+    window.addEventListener('focus', resume);
+    window.addEventListener('pageshow', resume);
+  }
+
+  // Watchdog: se por algum motivo os timers pararem/atrasarem muito, retoma.
+  if (NET.watchdogTimer) clearInterval(NET.watchdogTimer);
+  NET.watchdogTimer = setInterval(() => {
+    if (!NET.enabled) return;
+    const since = performance.now() - (NET.lastSseMsgAt || 0);
+    if (since > 8000) {
+      // sem snapshot recente: tenta poll imediato
+      pollStateOnce().catch(() => {});
+    }
+  }, 5000);
 }
 
 export function getNetState() {
