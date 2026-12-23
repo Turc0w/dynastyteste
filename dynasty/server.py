@@ -11,7 +11,7 @@ PORT = int(os.environ.get("PORT", "8000"))
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 
 ROOM_TTL = 60 * 30        # sala expira sem atividade
-PLAYER_TTL = 15           # jogador considerado offline após N segundos sem update (tolerancia para oscilacao)
+PLAYER_TTL = 120          # jogador considerado offline após N segundos sem update (tolerancia para aba minimizada/oscilacao)
 STREAM_INTERVAL = 0.25    # intervalo de push SSE
 
 rooms = {}
