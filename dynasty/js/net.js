@@ -141,6 +141,12 @@ function ensureRemote(id, info) {
     _moving: false,
     _running: false,
     _removed: false,
+    // anti-jitter/piscada
+    _lastSnapAt: 0,
+    _lastSnapPos: new THREE.Vector3(info.x || 0, info.y || 0, info.z || 0),
+    _snapVel: new THREE.Vector3(),
+    _lastMoveAt: performance.now(),
+    _animSpeed: 0,
   };
   NET.remotes.set(id, r);
   // Carrega o modelo 3D em segundo plano (mantem placeholder ate carregar)
@@ -170,9 +176,46 @@ function removeRemote(id) {
 function updateRemote(id, info) {
   if (!NET.enabled || id === NET.playerId) return;
   const r = ensureRemote(id, info);
-  r.target.set(Number(info.x) || 0, Number(info.y) || 0, Number(info.z) || 0);
+  const nowMs = performance.now();
+  const nx = Number(info.x) || 0;
+  const ny = Number(info.y) || 0;
+  const nz = Number(info.z) || 0;
+  const prev = r._lastSnapPos;
+  const dtSnap = r._lastSnapAt ? Math.max(0.05, (nowMs - r._lastSnapAt) / 1000) : 0;
+
+  // ignora snapshots duplicados muito proximos (podem causar "anda e volta")
+  if (dtSnap > 0) {
+    const ageMs = nowMs - r._lastSnapAt;
+    if (ageMs < 30) return;
+  }
+
+  // atualiza velocidade estimada (suavizada) para extrapolar entre polls
+  if (dtSnap > 0) {
+    const vx = (nx - prev.x) / dtSnap;
+    const vz = (nz - prev.z) / dtSnap;
+    const vy = (ny - prev.y) / dtSnap;
+    // suavizacao mais forte para evitar picos de velocidade (que acionam animacao de corrida)
+    r._snapVel.x = THREE.MathUtils.lerp(r._snapVel.x, vx, 0.25);
+    r._snapVel.y = THREE.MathUtils.lerp(r._snapVel.y, vy, 0.25);
+    r._snapVel.z = THREE.MathUtils.lerp(r._snapVel.z, vz, 0.25);
+  }
+
+  // detecta teleporte real (respawn/reset) para nao "deslizar" por metade do mapa
+  const curDist = Math.hypot(nx - r.target.x, nz - r.target.z);
+  if (curDist > 25) {
+    r.group.position.set(nx, ny, nz);
+    r.target.set(nx, ny, nz);
+    r._snapVel.set(0, 0, 0);
+    r._animSpeed = 0;
+  } else {
+    r.target.set(nx, ny, nz);
+  }
+
+  r._lastSnapPos.set(nx, ny, nz);
+  r._lastSnapAt = nowMs;
   r.yaw = typeof info.yaw === 'number' ? info.yaw : (Number(info.yaw) || 0);
-  r.lastSeen = performance.now();
+  r.lastSeen = nowMs;
+
   const newName = info.name || 'Jogador';
   if (newName !== r.name) {
     r.name = newName;
@@ -202,18 +245,41 @@ export function updateNet(dt) {
   for (const r of NET.remotes.values()) {
     const prevX = r.group.position.x;
     const prevZ = r.group.position.z;
-    r.group.position.lerp(r.target, Math.min(1, dt * 16));
+
+    // segue o ultimo snapshot suavemente (sem extrapolacao agressiva = menos "pisca")
+    r.target.copy(r._lastSnapPos);
+
+    const distToTarget = r.group.position.distanceTo(r.target);
+    // snap apenas para teleporte real; caso contrario suaviza (evita "piscada"/saltos)
+    if (distToTarget > 30) {
+      r.group.position.copy(r.target);
+    } else {
+      const lerpFactor = Math.min(1, dt * (distToTarget > 1.5 ? 10 : 7));
+      r.group.position.lerp(r.target, lerpFactor);
+
+      // deadzone para jitter pequeno (micro tremor de rede)
+      const remain = r.group.position.distanceTo(r.target);
+      if (remain < 0.02) r.group.position.copy(r.target);
+    }
 
     const dx = r.group.position.x - prevX;
     const dz = r.group.position.z - prevZ;
     const moveAmount = Math.hypot(dx, dz);
-    const moving = moveAmount > 0.0005;
 
-    if (moving) {
+    // velocidade visual (suavizada) para animacao estavel
+    const rawSpeed = dt > 0 ? (moveAmount / dt) : 0;
+    r._animSpeed = THREE.MathUtils.lerp(r._animSpeed || 0, rawSpeed, 0.18);
+    const speed = r._animSpeed;
+    const moving = speed > 0.45;
+    if (moving) r._lastMoveAt = performance.now();
+    const movingVisual = (performance.now() - (r._lastMoveAt || 0)) < 220 && speed > 0.2;
+
+    // gira so quando ha deslocamento real visivel
+    if (moveAmount > 0.01) {
       const targetHeading = Math.atan2(dx, dz);
       let a = targetHeading - r.heading;
       a = Math.atan2(Math.sin(a), Math.cos(a));
-      r.heading += a * Math.min(1, dt * 10);
+      r.heading += a * Math.min(1, dt * 8);
     }
 
     if (r.pivot) {
@@ -225,7 +291,15 @@ export function updateNet(dt) {
       r.group.rotation.y = r.yaw || 0;
     }
 
-    updateRemoteCharacterModel(r, dt, moveAmount);
+    // animacao por velocidade suavizada (com limiar de corrida mais alto)
+    // evita que correcao de rede dispare corrida
+    let animAmount = 0;
+    if (movingVisual) {
+      const runThreshold = 5.2; // mais alto para evitar corrida falsa por jitter
+      // player-model remoto: walk quando >0.001, run quando >3.5*dt
+      animAmount = (speed > runThreshold ? 4.2 : 1.2) * dt;
+    }
+    updateRemoteCharacterModel(r, dt, animAmount);
     r.lastPos.copy(r.group.position);
   }
   pruneRemotes();
@@ -312,9 +386,8 @@ function handleRoomSnapshot(msg) {
     ids.add(p.id);
     if (p.id !== NET.playerId) updateRemote(p.id, p);
   }
-  for (const id of Array.from(NET.remotes.keys())) {
-    if (!ids.has(id)) removeRemote(id);
-  }
+  // Nao remover imediatamente quem sumiu de 1 snapshot (evita "piscar").
+  // O pruneRemotes remove por timeout se realmente saiu/desconectou.
   NET.playersCount = msg.players.length || 1;
   state.netPlayers = NET.playersCount;
   setStatus(`online: ${NET.playersCount} jogador(es) na sala ${NET.room}`);
