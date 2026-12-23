@@ -107,7 +107,7 @@ export function updateMinimap(now) {
   g.font = 'bold 12px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';  // pontos cardeais giram com o mapa
   for (const [t, vx, vz, col] of [['N', 0, -1, '#ff6b5e'], ['L', 1, 0, '#e8ecf2'], ['S', 0, 1, '#e8ecf2'], ['O', -1, 0, '#e8ecf2']])
     { g.fillStyle = col; g.fillText(t, half + (vx * cs - vz * sn) * (half - 11), half + (vx * sn + vz * cs) * (half - 11)); }
-  const lab = NAMES[zoom] + ' Â· raio ' + R;
+  const lab = NAMES[zoom] + ' raio ' + R;
   g.font = '10px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
   g.fillStyle = 'rgba(0,0,0,.55)'; g.fillRect(half - 38, SIZE - 36, 76, 14);
   g.fillStyle = '#c8d0e0'; g.fillText(lab, half, SIZE - 29); g.textBaseline = 'alphabetic';
