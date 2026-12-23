@@ -44,10 +44,8 @@ function drawCompass(bearing) {
     g.strokeStyle = lbl ? '#e8ecf2' : '#8895ad'; g.lineWidth = 1;
     g.beginPath(); g.moveTo(x, CH - (lbl ? 12 : 7)); g.lineTo(x, CH - 2); g.stroke();
     if (lbl) { g.fillStyle = lbl === 'N' ? '#ff6b5e' : '#e8ecf2'; g.fillText(lbl, x, 11); }
-    else if (n % 30 === 0) { g.fillStyle = '#8895ad'; g.font = '10px sans-serif'; g.fillText(String(n), x, 12); g.font = 'bold 12px sans-serif'; }
   }
   g.fillStyle = '#ffd166'; g.beginPath(); g.moveTo(CW / 2 - 5, 0); g.lineTo(CW / 2 + 5, 0); g.lineTo(CW / 2, 7); g.fill();
-  g.fillStyle = '#fff'; g.textAlign = 'right'; g.font = '11px sans-serif'; g.fillText(Math.round(bearing) + 'Â°', CW - 6, 10);
 }
 
 export function initMinimap() {
