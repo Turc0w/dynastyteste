@@ -188,7 +188,8 @@ export async function attachRemoteCharacterModel(remote) {
     });
 
     const pivot = new THREE.Group();
-    pivot.position.y = -0.85;
+    // Remote group ja esta na altura do terreno (playerPos.y). Nao aplicar -0.85 aqui.
+    pivot.position.y = 0;
     pivot.add(model);
 
     // Oculta placeholder (capsula/anel) quando o modelo carregar
@@ -226,4 +227,5 @@ export function updateRemoteCharacterModel(remote, dt, moveAmount = 0) {
   remote._running = moveAmount > 3.5 * dt; // aprox. corrida
   if (remote.modelCtrl) remote.modelCtrl.update(dt);
 }
+
 

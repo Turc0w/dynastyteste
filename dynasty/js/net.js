@@ -13,11 +13,15 @@ const NET = {
   playersCount: 1,
   remotes: new Map(), // id -> remote
   es: null,
+  pollTimer: null,
   sendTimer: null,
   lastSent: 0,
-  sseConnected: false,
+  sseConnected: false, // usado como "conectado ao servidor" (poll/SSE)
   postFails: 0,
+  pollFails: 0,
   lastStatus: '',
+  lastSseMsgAt: 0,
+  lastSseOpenAt: 0,
 };
 
 const SERVER_KEY = 'dynasty_net_server_v1';
@@ -51,11 +55,13 @@ function apiUrl(path) {
 }
 
 function setStatus(text) {
+  // atualiza contadores no HUD mesmo se texto repetir
   if (text === NET.lastStatus) {
-    // ainda atualiza contadores no HUD
     state.netStatus = NET.status;
     state.netRoom = NET.room;
     state.netPlayers = NET.playersCount;
+    const el2 = document.getElementById('hudRoom');
+    if (el2) el2.textContent = NET.room || '-';
     return;
   }
   NET.lastStatus = text;
@@ -254,56 +260,92 @@ async function sendState() {
       body: JSON.stringify(payload),
       keepalive: true,
     });
-    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || data.ok === false) {
+      const msg = data.error || ('HTTP ' + res.status);
+      // erros definitivos: sala caiu/reiniciou ou token invalido
+      if (res.status === 404 || /sala/i.test(String(msg))) {
+        NET.postFails++;
+        setStatus(`online: sala ${NET.room} nao encontrada (servidor reiniciou?) - crie outra sala`);
+        console.warn('[net] update falhou:', msg);
+        return;
+      }
+      if (res.status === 403) {
+        NET.postFails++;
+        setStatus('online: sessao invalida na sala - entre novamente');
+        console.warn('[net] update falhou:', msg);
+        return;
+      }
+      throw new Error(msg);
+    }
     NET.postFails = 0;
-    // Nao muda status aqui para evitar oscilacao; SSE/status principal cuida disso.
-  } catch {
+    // Se o servidor respondeu ok mas SSE esta oscilando, nao marca como erro.
+    // Também aproveita a resposta para confirmar que a sala existe.
+  } catch (e) {
     NET.postFails++;
-    // So mostra reconectando se falhar varias vezes seguidas (evita piscar)
-    if (NET.postFails >= 3 && NET.sseConnected) {
-      setStatus(`online: instavel (${NET.playersCount} na sala ${NET.room})`);
-    } else if (NET.postFails >= 5 && !NET.sseConnected) {
+    if (NET.postFails === 3 || NET.postFails === 10) console.warn('[net] falha ao enviar estado:', e?.message || e);
+    const sinceSseMsg = performance.now() - (NET.lastSseMsgAt || 0);
+    const sseHealthy = NET.sseConnected && sinceSseMsg < 5000;
+    if (!sseHealthy && NET.postFails >= 6) {
       setStatus('online: reconectando...');
+    } else if (NET.postFails >= 6 && sseHealthy) {
+      setStatus(`online: ${NET.playersCount} jogador(es) na sala ${NET.room} (envio instavel)`);
     }
   }
 }
 
+function handleRoomSnapshot(msg) {
+  if (!msg || !msg.players) return;
+  NET.sseConnected = true;
+  NET.lastSseMsgAt = performance.now();
+  NET.pollFails = 0;
+  const ids = new Set();
+  for (const p of msg.players) {
+    ids.add(p.id);
+    if (p.id !== NET.playerId) updateRemote(p.id, p);
+  }
+  for (const id of Array.from(NET.remotes.keys())) {
+    if (!ids.has(id)) removeRemote(id);
+  }
+  NET.playersCount = msg.players.length || 1;
+  state.netPlayers = NET.playersCount;
+  setStatus(`online: ${NET.playersCount} jogador(es) na sala ${NET.room}`);
+}
+
+async function pollStateOnce() {
+  if (!NET.enabled || !NET.room || !NET.token) return;
+  try {
+    const url = apiUrl(`/api/room/state?room=${encodeURIComponent(NET.room)}&token=${encodeURIComponent(NET.token)}&mode=poll`);
+    const res = await fetch(url, { method: 'GET', cache: 'no-store' });
+    const msg = await res.json().catch(() => ({}));
+    if (!res.ok || msg.ok === false) {
+      const err = msg.error || ('HTTP ' + res.status);
+      if (res.status === 404 || /sala/i.test(String(err))) {
+        setStatus(`online: sala ${NET.room} nao encontrada (servidor reiniciou?) - crie outra sala`);
+        return;
+      }
+      if (res.status === 403) {
+        setStatus('online: sessao invalida na sala - entre novamente');
+        return;
+      }
+      throw new Error(err);
+    }
+    handleRoomSnapshot(msg);
+  } catch (e) {
+    NET.pollFails++;
+    if (NET.pollFails === 3 || NET.pollFails === 10) console.warn('[net] poll falhou:', e?.message || e);
+    NET.sseConnected = false;
+    if (NET.pollFails >= 3) setStatus('online: reconectando...');
+  }
+}
+
 function connectStream() {
+  // Polling e mais compativel que SSE em hosts/proxies e evita "instavel" falso.
+  if (NET.pollTimer) { clearInterval(NET.pollTimer); NET.pollTimer = null; }
   if (NET.es) { try { NET.es.close(); } catch {} NET.es = null; }
   NET.sseConnected = false;
-  const url = apiUrl(`/api/room/state?room=${encodeURIComponent(NET.room)}&token=${encodeURIComponent(NET.token)}`);
-  const es = new EventSource(url);
-  NET.es = es;
-  es.onopen = () => {
-    NET.sseConnected = true;
-    NET.postFails = 0;
-    setStatus(`online: conectado (${NET.room})`);
-  };
-  es.onmessage = (ev) => {
-    try {
-      const msg = JSON.parse(ev.data);
-      if (!msg || !msg.players) return;
-      NET.sseConnected = true;
-      const ids = new Set();
-      for (const p of msg.players) {
-        ids.add(p.id);
-        if (p.id !== NET.playerId) updateRemote(p.id, p);
-      }
-      for (const id of Array.from(NET.remotes.keys())) {
-        if (!ids.has(id)) removeRemote(id);
-      }
-      NET.playersCount = msg.players.length || 1;
-      state.netPlayers = NET.playersCount;
-      setStatus(`online: ${NET.playersCount} jogador(es) na sala ${NET.room}`);
-    } catch {}
-  };
-  es.onerror = () => {
-    // EventSource tenta reconectar sozinho; evitar trocar status a cada erro rapido.
-    if (NET.sseConnected) {
-      NET.sseConnected = false;
-      setStatus('online: reconectando...');
-    }
-  };
+  pollStateOnce();
+  NET.pollTimer = setInterval(pollStateOnce, 1000);
 }
 
 export async function createCoopRoom({ name, color, seed, serverUrl }) {
