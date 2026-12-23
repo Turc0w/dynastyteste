@@ -11,7 +11,7 @@ PORT = int(os.environ.get("PORT", "8000"))
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 
 ROOM_TTL = 60 * 30        # sala expira sem atividade
-PLAYER_TTL = 8            # jogador considerado offline após N segundos sem update
+PLAYER_TTL = 15           # jogador considerado offline após N segundos sem update (tolerancia para oscilacao)
 STREAM_INTERVAL = 0.25    # intervalo de push SSE
 
 rooms = {}
@@ -162,6 +162,13 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         parsed = urlparse(self.path)
         if parsed.path == "/api/room/state":
+            qs = parse_qs(parsed.query)
+            mode = str((qs.get("mode") or [""])[0]).lower()
+            accept = (self.headers.get("Accept") or "").lower()
+            # Polling JSON fallback (mais compativel com proxies/hospedagens que quebram SSE)
+            if mode == "poll" or ("text/event-stream" not in accept and mode != "stream"):
+                self._handle_state_poll(parsed)
+                return
             self._handle_stream(parsed)
             return
         if parsed.path.startswith("/api/"):
@@ -278,49 +285,78 @@ class Handler(BaseHTTPRequestHandler):
                     room["lastActive"] = now()
         send_json(self, 200, {"ok": True})
 
-    def _handle_stream(self, parsed):
+    def _room_auth(self, parsed):
         qs = parse_qs(parsed.query)
         code = str((qs.get("room") or [""])[0]).upper().strip()
         token = str((qs.get("token") or [""])[0])
+        room = get_room(code)
+        if not room:
+            return code, token, None, None, (404, {"ok": False, "error": "Sala não encontrada"})
+        pid = None
+        for k, v in room["tokens"].items():
+            if v == token:
+                pid = k
+                break
+        if not pid:
+            return code, token, room, None, (403, {"ok": False, "error": "Token inválido"})
+        return code, token, room, pid, None
+
+    def _handle_state_poll(self, parsed):
         with lock:
-            room = get_room(code)
-            if not room:
-                send_json(self, 404, {"ok": False, "error": "Sala não encontrada"})
+            code, token, room, pid, err = self._room_auth(parsed)
+            if err:
+                status, payload = err
+                send_json(self, status, payload)
                 return
-            pid = None
-            for k, v in room["tokens"].items():
-                if v == token:
-                    pid = k
-                    break
-            if not pid:
-                send_json(self, 403, {"ok": False, "error": "Token inválido"})
+            p = room["players"].get(pid)
+            if p:
+                p["lastSeen"] = now()
+                room["lastActive"] = now()
+            payload = room_snapshot(room)
+        send_json(self, 200, payload)
+
+    def _handle_stream(self, parsed):
+        with lock:
+            code, token, room, pid, err = self._room_auth(parsed)
+            if err:
+                status, payload = err
+                send_json(self, status, payload)
                 return
 
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream; charset=utf-8")
-        self.send_header("Cache-Control", "no-cache")
+        self.send_header("Cache-Control", "no-cache, no-transform")
         self.send_header("Connection", "keep-alive")
+        self.send_header("X-Accel-Buffering", "no")
         send_cors(self)
         self.end_headers()
 
         try:
+            # primeiro snapshot imediato
+            last_ping = 0.0
             while True:
                 with lock:
                     room = get_room(code)
                     if not room:
                         payload = {"ok": False, "error": "Sala encerrada", "players": []}
                     else:
-                        # marca presença do dono da conexão como viva (evita timeout se só ouvindo)
-                        if pid in room["players"]:
-                            # não atualiza lastSeen aqui agressivamente; update faz isso. Mas evita queda se rede ok.
-                            pass
+                        # mantém o jogador vivo enquanto a conexão SSE estiver ativa
+                        p = room["players"].get(pid)
+                        if p:
+                            p["lastSeen"] = now()
+                            room["lastActive"] = now()
                         payload = room_snapshot(room)
                 data = json.dumps(payload, ensure_ascii=False)
                 msg = f"data: {data}\n\n".encode("utf-8")
                 self.wfile.write(msg)
+                # heartbeat explícito para proxies
+                t = now()
+                if t - last_ping > 10:
+                    self.wfile.write(b": ping\n\n")
+                    last_ping = t
                 self.wfile.flush()
                 time.sleep(STREAM_INTERVAL)
-        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, TimeoutError):
             return
         except Exception:
             return
@@ -341,3 +377,5 @@ def main():
 
 if __name__ == "__main__":
     main()
+
+
