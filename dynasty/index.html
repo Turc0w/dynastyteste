@@ -1,0 +1,349 @@
+﻿<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Dynasty - Mundo Contínuo (Protótipo 0.9.0 · multiplayer online)</title>
+<link rel="stylesheet" href="css/style.css" />
+<script type="importmap">
+{ "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js", "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/" } }
+</script>
+</head>
+<body>
+<div id="game"></div>
+
+<!-- ==================== TELA INICIAL ==================== -->
+<div id="mainMenu" class="menu-overlay" aria-label="Menu principal">
+  <!-- Espaço reservado para imagem de fundo (substitua o src/background-image no CSS ou aqui) -->
+  <div class="menu-bg" aria-hidden="true">
+    <div class="menu-bg-image" id="menuBgImage">
+      <div class="menu-bg-placeholder">
+        <div class="ph-icon">🖼️</div>
+        <div class="ph-title">ESPAÇO PARA IMAGEM DE FUNDO</div>
+        <div class="ph-sub">Substitua por uma arte em <code>assets/menu-bg.jpg</code> (ou defina no CSS)</div>
+      </div>
+    </div>
+    <div class="menu-bg-overlay"></div>
+  </div>
+
+  <div class="menu-content">
+    <div class="menu-brand">
+      <div class="menu-logo-placeholder" title="Placeholder para logo/ícone">
+        <span class="logo-icon">⚔️</span>
+        <span class="logo-badge">ÍCONE / LOGO</span>
+      </div>
+      <p class="menu-kicker">PROTÓTIPO · MUNDO CONTÍNUO</p>
+      <h1 class="menu-title">DYNASTY</h1>
+      <p class="menu-subtitle">Forje sua linhagem em um mundo vivo.</p>
+    </div>
+
+    <nav class="menu-actions" aria-label="Opções do menu">
+      <button id="btnSinglePlayer" class="menu-btn primary">
+        <span class="btn-icon">▶</span>
+        <span class="btn-text">
+          <strong>Único jogador</strong>
+          <small>Comece uma nova jornada</small>
+        </span>
+      </button>
+      <button id="btnCoop" class="menu-btn">
+        <span class="btn-icon">🌐</span>
+        <span class="btn-text">
+          <strong>Multiplayer online</strong>
+          <small>Crie ou entre em uma sala online</small>
+        </span>
+        <span class="btn-tag">Online</span>
+      </button>
+      <button id="btnOptions" class="menu-btn">
+        <span class="btn-icon">⚙</span>
+        <span class="btn-text">
+          <strong>Opções</strong>
+          <small>Configurações (futuro)</small>
+        </span>
+        <span class="btn-tag">Em breve</span>
+      </button>
+      <button id="btnCredits" class="menu-btn">
+        <span class="btn-icon">✦</span>
+        <span class="btn-text">
+          <strong>Créditos</strong>
+          <small>Equipe e atribuições (futuro)</small>
+        </span>
+        <span class="btn-tag">Em breve</span>
+      </button>
+    </nav>
+
+    <div class="menu-footer">
+      <div class="music-placeholder">
+        <button id="btnMusicToggle" class="menu-mini-btn" type="button" aria-pressed="false">
+          <span class="btn-icon">♪</span>Música: desligada
+        </button>
+        <span class="music-note">Placeholder de música de fundo (adicione um arquivo em <code>assets/music.mp3</code>)</span>
+        <!-- Placeholder: defina o src quando tiver a música, ex: src="assets/music.mp3" -->
+        <audio id="bgMusic" loop preload="none"></audio>
+      </div>
+      <div class="menu-version">v0.9.0 · Protótipo</div>
+    </div>
+  </div>
+
+  <div id="menuNotice" class="menu-notice" hidden></div>
+</div>
+
+<!-- ==================== CRIAÇÃO / SELEÇÃO DE PERSONAGEM ==================== -->
+<div id="charScreen" class="menu-overlay" hidden aria-label="Criação de personagem">
+  <div class="menu-bg" aria-hidden="true">
+    <div class="menu-bg-image">
+      <div class="menu-bg-placeholder subtle">
+        <div class="ph-icon">🖼️</div>
+        <div class="ph-title">ESPAÇO PARA IMAGEM DE FUNDO</div>
+        <div class="ph-sub">Mesma área de fundo (placeholder)</div>
+      </div>
+    </div>
+    <div class="menu-bg-overlay"></div>
+  </div>
+
+  <div class="menu-content char-content">
+    <div class="char-header">
+      <p class="menu-kicker">ÚNICO JOGADOR</p>
+      <h2 class="menu-title small">Criação de personagem</h2>
+      <p class="menu-subtitle">Escolha um nome e um visual de base. (Mais opções no futuro)</p>
+    </div>
+
+    <div class="char-layout">
+      <div class="char-preview-card">
+        <div class="char-preview-label">PRÉVIA (PLACEHOLDER)</div>
+        <div id="charAvatar" class="char-avatar">
+          <div class="char-avatar-inner">
+            <div class="char-avatar-icon">👤</div>
+            <div class="char-avatar-initial">V</div>
+          </div>
+        </div>
+        <div class="char-preview-name" id="charPreviewName">Viajante</div>
+        <p class="char-preview-hint">Ícone/visual placeholder para futura identidade visual e modelo do personagem.</p>
+      </div>
+
+      <div class="char-form">
+        <label class="field">
+          <span class="field-label">Nome do personagem</span>
+          <input id="charName" class="field-input" type="text" maxlength="24" value="Viajante" placeholder="Digite um nome" />
+        </label>
+
+        <label class="field">
+          <span class="field-label">Cor de destaque (placeholder)</span>
+          <div class="color-row">
+            <input id="charColor" class="field-color" type="color" value="#4aa3ff" />
+            <span class="field-help">Usada como identidade visual provisória.</span>
+          </div>
+        </label>
+
+        <div class="field">
+          <span class="field-label">Origem / arquétipo (placeholder para seleção futura)</span>
+          <div class="char-slots" id="charSlots">
+            <button type="button" class="char-slot active" data-slot="0">
+              <span class="slot-icon">🛡️</span>
+              <span class="slot-name">Viajante</span>
+              <span class="slot-desc">Equilibrado</span>
+            </button>
+            <button type="button" class="char-slot" data-slot="1">
+              <span class="slot-icon">🏹</span>
+              <span class="slot-name">Explorador</span>
+              <span class="slot-desc">Ágil</span>
+            </button>
+            <button type="button" class="char-slot" data-slot="2">
+              <span class="slot-icon">📜</span>
+              <span class="slot-name">Erudito</span>
+              <span class="slot-desc">Sábio</span>
+            </button>
+          </div>
+          <p class="field-help">Slots/ícones placeholder - a seleção real de classe/visual será implementada no futuro.</p>
+        </div>
+
+        <div class="char-actions">
+          <button id="btnBackMenu" class="menu-btn secondary" type="button">
+            <span class="btn-icon">←</span>
+            <span class="btn-text"><strong>Voltar</strong><small>Menu principal</small></span>
+          </button>
+          <button id="btnStartGame" class="menu-btn primary" type="button">
+            <span class="btn-icon">⚔</span>
+            <span class="btn-text"><strong>Iniciar jornada</strong><small>Entrar no mundo</small></span>
+          </button>
+        </div>
+        <p id="charSaveHint" class="field-help save-hint" hidden></p>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ==================== MULTIPLAYER ONLINE ==================== -->
+<div id="coopScreen" class="menu-overlay" hidden aria-label="Multiplayer online">
+  <div class="menu-bg" aria-hidden="true">
+    <div class="menu-bg-image">
+      <div class="menu-bg-placeholder subtle">
+        <div class="ph-icon">🌐</div>
+        <div class="ph-title">MULTIPLAYER ONLINE</div>
+        <div class="ph-sub">Conecte-se a um servidor online e jogue em sala</div>
+      </div>
+    </div>
+    <div class="menu-bg-overlay"></div>
+  </div>
+
+  <div class="menu-content coop-content">
+    <div class="char-header">
+      <p class="menu-kicker">MULTIPLAYER · ONLINE</p>
+      <h2 class="menu-title small">Criar ou entrar em sala</h2>
+      <p class="menu-subtitle">Informe o servidor do jogo, crie uma sala ou entre com um código. Para funcionar online, o <code>server.py</code> precisa estar hospedado em um servidor acessível pela internet.</p>
+    </div>
+
+    <div class="coop-layout">
+      <div class="coop-card">
+        <div class="coop-card-title">Seu personagem</div>
+        <label class="field">
+          <span class="field-label">Nome</span>
+          <input id="coopName" class="field-input" type="text" maxlength="24" value="Viajante" placeholder="Seu nome" />
+        </label>
+        <label class="field">
+          <span class="field-label">Cor</span>
+          <div class="color-row">
+            <input id="coopColor" class="field-color" type="color" value="#4aa3ff" />
+            <span class="field-help">Cor usada no seu marcador no multiplayer.</span>
+          </div>
+        </label>
+        <label class="field">
+          <span class="field-label">Servidor online (URL)</span>
+          <input id="coopServer" class="field-input" type="text" maxlength="200" placeholder="https://seu-servidor.com" />
+          <span class="field-help">Ex.: <code>https://seuservidor.com</code> ou <code>http://IP:8000</code>. Se vazio, usa o servidor atual.</span>
+        </label>
+      </div>
+
+      <div class="coop-card">
+        <div class="coop-card-title">Sala</div>
+        <label class="field">
+          <span class="field-label">Seed do mundo (para criar sala)</span>
+          <input id="coopSeed" class="field-input" type="text" maxlength="64" value="dynasty-001" placeholder="dynasty-001" />
+        </label>
+        <label class="field">
+          <span class="field-label">Código da sala (para entrar)</span>
+          <input id="coopRoomCode" class="field-input" type="text" maxlength="8" placeholder="Ex: ABCD2" />
+        </label>
+        <div class="coop-actions">
+          <button id="btnCreateRoom" class="menu-btn primary" type="button">
+            <span class="btn-icon">＋</span>
+            <span class="btn-text"><strong>Criar sala</strong><small>Virar host da sala</small></span>
+          </button>
+          <button id="btnJoinRoom" class="menu-btn" type="button">
+            <span class="btn-icon">⇢</span>
+            <span class="btn-text"><strong>Entrar na sala</strong><small>Usar código</small></span>
+          </button>
+        </div>
+        <div id="coopStatus" class="coop-status">Status: pronto para conectar.</div>
+      </div>
+    </div>
+
+    <div class="char-actions">
+      <button id="btnBackMenuFromCoop" class="menu-btn secondary" type="button">
+        <span class="btn-icon">←</span>
+        <span class="btn-text"><strong>Voltar</strong><small>Menu principal</small></span>
+      </button>
+      <div class="field-help" style="align-self:center">Teste rápido online: hospede o <code>server.py</code> em um VPS/serviço Python e use a URL pública aqui.</div>
+    </div>
+  </div>
+</div>
+
+<div id="fileWarning" class="file-warning" hidden>
+  <strong>O jogo precisa ser iniciado por um servidor.</strong>
+  <span>Local: <b>python server.py</b> e abra <b>http://localhost:8000/</b>. Online: hospede o <code>server.py</code> e abra a URL pública.</span>
+</div>
+
+<div class="hud">
+  <div class="title">DYNASTY · MUNDO CONTÍNUO</div>
+  <div class="row"><span>Personagem</span><span id="hudCharName">-</span></div>
+  <div class="row"><span>Sala</span><span id="hudRoom">—</span></div>
+  <div class="row"><span>Rede</span><span id="hudNet">offline</span></div>
+  <div class="row"><span>Seed</span><span id="hudSeed">-</span></div>
+  <div class="row"><span>Posição</span><span id="hudPos">-</span></div>
+  <div class="row"><span>Chunk</span><span id="hudChunk">-</span></div>
+  <div class="row"><span>Chunks carregados</span><span id="hudLoaded">-</span></div>
+  <div class="row"><span>Rios</span><span id="hudRivers">-</span></div>
+  <div class="row"><span>Terreno</span><span id="hudLevel">-</span></div>
+  <div class="row"><span>Cidade</span><span id="hudCity">-</span></div>
+  <div class="row"><span>Hora</span><span id="hudTime">-</span></div>
+  <div class="row"><span>Velocidade</span><span id="hudSpeed">1×</span></div>
+  <div class="hint">WASD mover · Shift correr · botão direito orbitar · scroll zoom · M minimapa</div>
+</div>
+
+<aside class="panel">
+  <div class="title">DEBUG · MUNDO</div>
+  <label>Seed do mundo
+    <input id="seedInput" type="text" value="dynasty-001" />
+  </label>
+  <div class="row">
+    <button id="btnApplySeed">Aplicar seed</button>
+    <button id="btnNewSeed" class="secondary">Nova seed</button>
+  </div>
+  <div class="row">
+    <button id="btnToggleGrid" class="secondary">Grade de chunks</button>
+    <button id="btnToggleRiverCol" class="secondary active">Colisão com água</button>
+  </div>
+
+  <div class="section-title">VELOCIDADE</div>
+  <label>
+    <div class="lbl-row">
+      <span>Multiplicador</span>
+      <span id="speedValue">1.0×</span>
+    </div>
+    <input id="speedSlider" type="range" min="1" max="100" step="1" value="1" />
+  </label>
+  <div class="row">
+    <button id="speedQuick1" class="secondary">1×</button>
+    <button id="speedQuick10" class="secondary">10×</button>
+    <button id="speedQuick50" class="secondary">50×</button>
+    <button id="speedQuick100" class="secondary">100×</button>
+  </div>
+
+  <div class="section-title">TEMPO</div>
+  <label>
+    <div class="lbl-row"><span>Hora do dia</span><span id="timeValue">10:00</span></div>
+    <input id="timeSlider" type="range" min="0" max="24" step="0.25" value="10" />
+  </label>
+  <div class="row">
+    <button id="btnTimePause" class="secondary">Pausar tempo</button>
+    <button id="btnTimeSpeed" class="secondary">Velocidade: 1×</button>
+  </div>
+
+  <div class="section-title">CIDADES</div>
+  <div class="row">
+    <button id="btnNextCity">Próxima cidade</button>
+    <button id="btnNextRiverCity" class="secondary">Próx. ribeirinha</button>
+  </div>
+  <div class="row">
+    <button id="btnNextFork" class="secondary">Próx. bifurcação</button>
+    <button id="btnNextInn" class="secondary">Próx. estalagem</button>
+  </div>
+  <div class="note" id="cityNote">-</div>
+
+  <div class="section-title">PINCEL DE OBJETOS</div>
+  <label>
+    <div class="lbl-row">
+      <span>Tamanho do pincel</span>
+      <span id="brushSizeValue">1</span>
+    </div>
+    <input id="brushSizeSlider" type="range" min="1" max="30" step="1" value="1" />
+  </label>
+  <div class="row">
+    <button id="btnBrushTree" class="secondary">Árvore</button>
+    <button id="btnBrushRock" class="secondary">Pedra</button>
+  </div>
+  <div class="row">
+    <button id="btnBrushOff" class="secondary">Desligar pincel</button>
+    <button id="btnClearPlaced" class="secondary">Limpar adicionados</button>
+  </div>
+  <div class="note" id="brushNote">Pincel desligado.</div>
+</aside>
+
+<div class="footer">Borda do rio em +3 · relevo ascendente · água global em 2</div>
+
+<script>
+if (location.protocol === 'file:') document.getElementById('fileWarning').hidden = false;
+</script>
+
+<script type="module" src="js/main.js"></script>
+</body>
+</html>

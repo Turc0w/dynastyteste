@@ -1,0 +1,3 @@
+Coloque aqui o modelo 3D do personagem: assets/personagem.fbx (ou .glb/.gltf).
+O caminho e as animações (parado/andando/correndo) são configurados em js/player-model.js, no objeto CFG.
+Sem o arquivo, o jogo usa a cápsula azul.
