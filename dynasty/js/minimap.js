@@ -6,7 +6,7 @@ import { riverCenterZAt } from './terrain.js';
    MINIMAPA + BÃšSSOLA        (tecla M: local regional mundo oculto)
    Norte = âˆ’Z (a frente da cÃ¢mera quando yaw = 0); leste = +X.
    ============================================================ */
-const SIZE = 200, ZOOMS = [500, 1600, 4200], NAMES = ['local', 'regional', 'mundo'];
+const SIZE = 200, ZOOMS = [500, 1600, 4200], NAMES = ['Local', 'Regional', 'Mundo'];
 const CW = 340, CH = 34, CSPAN = 120;
 let mapG, compG, mapCv, compCv, zoom = 0, hidden = false, layers = null, builtFor = null, lastDraw = 0;
 
