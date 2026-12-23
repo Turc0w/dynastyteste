@@ -1,10 +1,10 @@
-// minimap.js — Minimapa rotativo (com cidades, estradas, rios) e bússola
+﻿// minimap.js â€” Minimapa rotativo (com cidades, estradas, rios) e bÃºssola
 import { WORLD_LIMIT, state } from './config.js';
 import { riverCenterZAt } from './terrain.js';
 
 /* ============================================================
-   MINIMAPA + BÚSSOLA        (tecla M: local → regional → mundo → oculto)
-   Norte = −Z (a frente da câmera quando yaw = 0); leste = +X.
+   MINIMAPA + BÃšSSOLA        (tecla M: local â†’ regional â†’ mundo â†’ oculto)
+   Norte = âˆ’Z (a frente da cÃ¢mera quando yaw = 0); leste = +X.
    ============================================================ */
 const SIZE = 200, ZOOMS = [500, 1600, 4200], NAMES = ['local', 'regional', 'mundo'];
 const CW = 340, CH = 34, CSPAN = 120;
@@ -47,7 +47,7 @@ function drawCompass(bearing) {
     else if (n % 30 === 0) { g.fillStyle = '#8895ad'; g.font = '10px sans-serif'; g.fillText(String(n), x, 12); g.font = 'bold 12px sans-serif'; }
   }
   g.fillStyle = '#ffd166'; g.beginPath(); g.moveTo(CW / 2 - 5, 0); g.lineTo(CW / 2 + 5, 0); g.lineTo(CW / 2, 7); g.fill();
-  g.fillStyle = '#fff'; g.textAlign = 'right'; g.font = '11px sans-serif'; g.fillText(Math.round(bearing) + '°', CW - 6, 10);
+  g.fillStyle = '#fff'; g.textAlign = 'right'; g.font = '11px sans-serif'; g.fillText(Math.round(bearing) + 'Â°', CW - 6, 10);
 }
 
 export function initMinimap() {
@@ -59,7 +59,7 @@ export function initMinimap() {
   document.body.append(mapCv, compCv);
   mapG = mapCv.getContext('2d'); compG = compCv.getContext('2d');
   addEventListener('keydown', e => {
-    if (e.key.toLowerCase() !== 'm' || e.repeat || e.ctrlKey || document.activeElement?.tagName === 'INPUT') return;
+    const key = (e.key || '').toLowerCase(); if (key !== 'm' || e.repeat || e.ctrlKey || document.activeElement?.tagName === 'INPUT') return;
     if (hidden) { hidden = false; zoom = 0; } else if (++zoom >= ZOOMS.length) { hidden = true; zoom = 0; }
     mapCv.style.display = hidden ? 'none' : 'block';
   });
@@ -73,7 +73,7 @@ export function updateMinimap(now) {
   drawCompass(((-yaw * 180 / Math.PI) % 360 + 360) % 360);
   if (hidden) return;
 
-  if (builtFor !== state.roadNet) {                          // refaz as camadas estáticas quando o mundo muda
+  if (builtFor !== state.roadNet) {                          // refaz as camadas estÃ¡ticas quando o mundo muda
     builtFor = state.roadNet;
     const fine = buildLayer(2048, 4, 2), coarse = buildLayer(512, 3, 2);
     layers = fine && coarse ? { fine, coarse } : null;
@@ -89,16 +89,16 @@ export function updateMinimap(now) {
   g.restore();
 
   const cs = Math.cos(yaw), sn = Math.sin(yaw);
-  const toScr = (x, z) => { const dx = x - px, dz = z - pz; return [(dx * cs - dz * sn) * ppu, (dx * sn + dz * cs) * ppu]; };   // mundo → tela (rotacionado)
+  const toScr = (x, z) => { const dx = x - px, dz = z - pz; return [(dx * cs - dz * sn) * ppu, (dx * sn + dz * cs) * ppu]; };   // mundo â†’ tela (rotacionado)
   const mark = (x, z, draw, label, pin) => {
     let [sx, sy] = toScr(x, z); const d = Math.hypot(sx, sy), edge = d > half - 9;
-    if (edge && !pin) return;                                  // só cidades ficam presas na borda, como setas
+    if (edge && !pin) return;                                  // sÃ³ cidades ficam presas na borda, como setas
     if (edge) { sx *= (half - 9) / d; sy *= (half - 9) / d; }
     g.save(); g.translate(half + sx, half + sy); draw(edge); g.restore();
     if (label && !edge && zoom < 2) { g.fillStyle = '#fff'; g.font = '10px sans-serif'; g.textAlign = 'center'; g.fillText(label, half + sx, half + sy - 7); }
   };
   const byDist = [...state.cityList].sort((a, b) => Math.hypot(a.x - px, a.z - pz) - Math.hypot(b.x - px, b.z - pz));
-  byDist.forEach((c, i) => mark(c.x, c.z, edge => { g.fillStyle = c.kind === 'river' ? '#6fd3ff' : '#ffd166'; g.strokeStyle = '#000'; g.beginPath(); g.arc(0, 0, edge ? 3 : 4, 0, 6.283); g.fill(); g.stroke(); }, c.name, i < 3));          // só as 3 cidades mais próximas viram setas na borda
+  byDist.forEach((c, i) => mark(c.x, c.z, edge => { g.fillStyle = c.kind === 'river' ? '#6fd3ff' : '#ffd166'; g.strokeStyle = '#000'; g.beginPath(); g.arc(0, 0, edge ? 3 : 4, 0, 6.283); g.fill(); g.stroke(); }, c.name, i < 3));          // sÃ³ as 3 cidades mais prÃ³ximas viram setas na borda
   if (zoom < 2) {
     for (const i of state.roadNet.innList) mark(i.x, i.z, () => { g.fillStyle = '#ff8c42'; g.fillRect(-3, -3, 6, 6); });
     for (const k of state.roadNet.forks) mark(k.x, k.z, () => { g.fillStyle = '#fff'; g.beginPath(); g.moveTo(0, -4); g.lineTo(4, 0); g.lineTo(0, 4); g.lineTo(-4, 0); g.fill(); });
@@ -109,8 +109,9 @@ export function updateMinimap(now) {
   g.font = 'bold 12px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';  // pontos cardeais giram com o mapa
   for (const [t, vx, vz, col] of [['N', 0, -1, '#ff6b5e'], ['L', 1, 0, '#e8ecf2'], ['S', 0, 1, '#e8ecf2'], ['O', -1, 0, '#e8ecf2']])
     { g.fillStyle = col; g.fillText(t, half + (vx * cs - vz * sn) * (half - 11), half + (vx * sn + vz * cs) * (half - 11)); }
-  const lab = NAMES[zoom] + ' · raio ' + R;
+  const lab = NAMES[zoom] + ' Â· raio ' + R;
   g.font = '10px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
   g.fillStyle = 'rgba(0,0,0,.55)'; g.fillRect(half - 38, SIZE - 36, 76, 14);
   g.fillStyle = '#c8d0e0'; g.fillText(lab, half, SIZE - 29); g.textBaseline = 'alphabetic';
 }
+
