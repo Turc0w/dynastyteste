@@ -3,7 +3,7 @@ import { WORLD_LIMIT, state } from './config.js';
 import { riverCenterZAt } from './terrain.js';
 
 /* ============================================================
-   MINIMAPA + BÃšSSOLA        (tecla M: local â†’ regional â†’ mundo â†’ oculto)
+   MINIMAPA + BÃšSSOLA        (tecla M: local regional mundo oculto)
    Norte = âˆ’Z (a frente da cÃ¢mera quando yaw = 0); leste = +X.
    ============================================================ */
 const SIZE = 200, ZOOMS = [500, 1600, 4200], NAMES = ['local', 'regional', 'mundo'];
